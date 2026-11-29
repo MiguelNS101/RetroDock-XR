@@ -346,6 +346,7 @@ jobs:
     name: Build & Verify WebXR App
     needs: plan-version
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -407,6 +408,7 @@ jobs:
     name: Compile Windows PC Link Bridge (.EXE)
     needs: plan-version
     runs-on: windows-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -417,10 +419,11 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install PyInstaller, vgamepad, and websockets
+      - name: Install PyInstaller, websockets, and vgamepad (headless CI)
         run: |
-          python -m pip install --upgrade pip
-          pip install --upgrade pyinstaller vgamepad websockets
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install --upgrade pyinstaller websockets
+          python pc-host/install_vgamepad_ci.py
 
       - name: Compile Quest3_XboxBridge.exe (Windowed, No Console)
         env:
