@@ -1,0 +1,482 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background-color: #0d0d12;
+  color: #f8fafc;
+  line-height: 1.5;
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #fb923c;
+  outline-offset: 2px;
+}
+
+/* Keep default XR Blocks button wrapper hidden while our 2D landing page manages entry */
+#XRButtonWrapper {
+  display: none !important;
+}
+
+/* ============================================================================
+   2D DESKTOP LANDING OVERLAY (Strictly hidden inside WebXR sessions)
+   ============================================================================ */
+.rd-landing {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(20px, 3vw, 40px);
+  overflow-y: auto;
+  background-color: #0d0d12;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(124, 58, 237, 0.14), transparent 44%),
+    radial-gradient(circle at 84% 88%, rgba(251, 146, 60, 0.11), transparent 46%);
+}
+
+.rd-shell {
+  width: min(1080px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin: auto;
+}
+
+.rd-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+}
+
+.rd-brand {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.rd-header-meta {
+  font-size: 0.875rem;
+  color: #94a3b8;
+  letter-spacing: 0.01em;
+}
+
+.rd-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: stretch;
+}
+
+.rd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 32px;
+  border-radius: 16px;
+  background: #14141d;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.rd-kicker {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rd-kicker-purple {
+  color: #a78bfa;
+}
+
+.rd-kicker-orange {
+  color: #fb923c;
+}
+
+.rd-card-title {
+  margin: 0;
+  font-size: clamp(1.35rem, 2.2vw, 1.7rem);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+  text-wrap: balance;
+}
+
+.rd-card-desc {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: #cbd5e1;
+}
+
+.rd-feature-list {
+  margin: 4px 0 0;
+  padding: 18px 0 0;
+  list-style: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rd-feature-list li {
+  position: relative;
+  padding-left: 18px;
+  font-size: 0.9rem;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+.rd-feature-list li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.56em;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #7c3aed;
+}
+
+.rd-card-actions {
+  margin-top: auto;
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* PIN Bar */
+.rd-pin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  flex-wrap: wrap;
+}
+
+.rd-pin-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rd-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.rd-pin-digits {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.15;
+  color: #fb923c;
+}
+
+.rd-pin-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rd-btn-ghost {
+  padding: 9px 14px;
+  min-height: 40px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rd-btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.rd-btn-ghost:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Stream controls */
+.rd-stream-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rd-stream-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rd-stream-status {
+  font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+
+.rd-stream-status[data-state='waiting'] {
+  color: #fb923c;
+}
+
+.rd-stream-status[data-state='connected'] {
+  color: #4ade80;
+}
+
+.rd-error-text {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #f87171;
+}
+
+.rd-preview-wrap {
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #09090d;
+  aspect-ratio: 16 / 9;
+  max-height: 150px;
+}
+
+.rd-preview-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+/* Live Controller Bridge Status Pill & Download Actions */
+.rd-bridge-section {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rd-bridge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.rd-bridge-pill.is-offline {
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+.rd-bridge-pill.is-online {
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.42);
+  color: #4ade80;
+}
+
+.rd-bridge-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.rd-bridge-pill.is-offline .rd-bridge-dot {
+  background: #94a3b8;
+}
+
+.rd-bridge-pill.is-online .rd-bridge-dot {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.75);
+}
+
+.rd-download-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Primary & Secondary Buttons */
+.rd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 46px;
+  padding: 12px 20px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rd-btn:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.rd-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rd-btn-purple {
+  background: #7c3aed;
+  color: #ffffff;
+}
+
+.rd-btn-purple:hover:not(:disabled) {
+  background: #6d28d9;
+}
+
+.rd-btn-orange {
+  background: #fb923c;
+  color: #0d0d12;
+}
+
+.rd-btn-orange:hover:not(:disabled) {
+  background: #f97316;
+}
+
+.rd-btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.rd-btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.rd-btn-secondary {
+  background: rgba(124, 58, 237, 0.14);
+  border-color: rgba(124, 58, 237, 0.38);
+  color: #e9d5ff;
+  font-size: 0.84rem;
+}
+
+.rd-btn-secondary:hover {
+  background: rgba(124, 58, 237, 0.24);
+  border-color: rgba(124, 58, 237, 0.65);
+}
+
+.rd-btn-outline {
+  background: transparent;
+  border-color: rgba(251, 146, 60, 0.34);
+  color: #fdba74;
+  font-size: 0.82rem;
+}
+
+.rd-btn-outline:hover:not(:disabled) {
+  background: rgba(251, 146, 60, 0.1);
+  border-color: rgba(251, 146, 60, 0.6);
+}
+
+.rd-footnote {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #94a3b8;
+  text-align: center;
+}
+
+/* Subtle desktop-only corner return button (never visible when WebXR presents) */
+.rd-return-btn {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 35;
+  padding: 9px 14px;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(13, 13, 18, 0.82);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.rd-return-btn:hover {
+  background: rgba(124, 58, 237, 0.35);
+  border-color: rgba(124, 58, 237, 0.6);
+}
+
+@media (max-width: 860px) {
+  .rd-landing {
+    align-items: flex-start;
+  }
+
+  .rd-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .rd-card {
+    padding: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rd-btn,
+  .rd-btn-ghost,
+  .rd-return-btn {
+    transition: none;
+  }
+}

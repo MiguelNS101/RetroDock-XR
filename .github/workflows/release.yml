@@ -1,0 +1,520 @@
+name: Version, Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Tipo de incremento SemVer (patch, minor, major, prerelease ou custom)'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - prerelease
+          - custom
+      custom_version:
+        description: 'Versão customizada (ex: 1.2.0 ou 1.2.0-beta.1 — usado apenas se bump=custom)'
+        required: false
+        default: ''
+        type: string
+      prerelease:
+        description: 'Marcar release no GitHub como pré-lançamento (Pre-release)'
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: 'Criar release como rascunho (Draft)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ============================================================================
+  # 1. Controle de Versionamento (SemVer + Conventional Commits + Changelog)
+  # ============================================================================
+  plan-version:
+    name: Plan Version & Changelog
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.version.outputs.should_release }}
+      needs_tag_push: ${{ steps.version.outputs.needs_tag_push }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      previous_tag: ${{ steps.version.outputs.previous_tag }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+      is_draft: ${{ steps.version.outputs.is_draft }}
+      bump_reason: ${{ steps.version.outputs.bump_reason }}
+
+    steps:
+      - name: Checkout repository with full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Calculate next Semantic Version and generate release notes
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          SHA_SHORT: ${{ github.sha }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_CUSTOM_VERSION: ${{ inputs.custom_version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+
+          const git = (...args) => {
+            try {
+              return execFileSync('git', args, { encoding: 'utf8' }).trim();
+            } catch {
+              return '';
+            }
+          };
+
+          const setOutput = (key, value) => {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
+          };
+
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const currentVersion = pkg.version || '1.0.0';
+          const semverRe = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+          const parseSemver = (v) => {
+            const clean = String(v).replace(/^v/i, '').trim();
+            const m = clean.match(semverRe);
+            if (!m) return null;
+            return {
+              raw: clean,
+              major: Number(m[1]),
+              minor: Number(m[2]),
+              patch: Number(m[3]),
+              pre: m[4] || '',
+            };
+          };
+
+          const bumpSemver = (base, kind) => {
+            const p = parseSemver(base) || { major: 1, minor: 0, patch: 0, pre: '' };
+            if (kind === 'major') return `${p.major + 1}.0.0`;
+            if (kind === 'minor') return `${p.major}.${p.minor + 1}.0`;
+            if (kind === 'patch') return `${p.major}.${p.minor}.${p.patch + 1}`;
+            if (kind === 'prerelease') {
+              if (p.pre) {
+                const match = p.pre.match(/^(.*?)(\d+)$/);
+                if (match) {
+                  return `${p.major}.${p.minor}.${p.patch}-${match[1]}${Number(match[2]) + 1}`;
+                }
+                return `${p.major}.${p.minor}.${p.patch}-${p.pre}.1`;
+              }
+              return `${p.major}.${p.minor}.${p.patch + 1}-rc.1`;
+            }
+            return p.raw;
+          };
+
+          const eventName = process.env.EVENT_NAME;
+          const refName = process.env.REF_NAME;
+          const refType = process.env.REF_TYPE;
+          const shortSha = (process.env.SHA_SHORT || '').slice(0, 7);
+
+          const latestTag = git('describe', '--tags', '--abbrev=0', '--match', 'v*');
+          const headSubject = git('log', '-1', '--pretty=%s');
+
+          let shouldRelease = false;
+          let needsTagPush = false;
+          let nextVersion = currentVersion;
+          let nextTag = `dev-${shortSha}`;
+          let previousTag = latestTag;
+          let isPrerelease = process.env.INPUT_PRERELEASE === 'true';
+          const isDraft = process.env.INPUT_DRAFT === 'true';
+          let bumpReason = 'ci-only';
+
+          if (eventName === 'push' && refType === 'tag' && /^v\d+\.\d+\.\d+/.test(refName)) {
+            const parsed = parseSemver(refName);
+            if (!parsed) {
+              console.error(`Invalid SemVer tag: ${refName}`);
+              process.exit(1);
+            }
+            shouldRelease = true;
+            needsTagPush = false;
+            nextVersion = parsed.raw;
+            nextTag = `v${parsed.raw}`;
+            isPrerelease = isPrerelease || Boolean(parsed.pre);
+            previousTag = git('describe', '--tags', '--abbrev=0', '--match', 'v*', `${refName}^`);
+            bumpReason = `tag:${refName}`;
+          } else if (eventName === 'workflow_dispatch') {
+            const bump = process.env.INPUT_BUMP || 'patch';
+            if (bump === 'custom') {
+              const parsed = parseSemver(process.env.INPUT_CUSTOM_VERSION || '');
+              if (!parsed) {
+                console.error(`Invalid custom_version: "${process.env.INPUT_CUSTOM_VERSION}"`);
+                process.exit(1);
+              }
+              nextVersion = parsed.raw;
+              isPrerelease = isPrerelease || Boolean(parsed.pre);
+            } else {
+              const base = latestTag ? latestTag.replace(/^v/, '') : currentVersion;
+              nextVersion = bumpSemver(base, bump);
+              if (bump === 'prerelease') isPrerelease = true;
+            }
+            shouldRelease = true;
+            needsTagPush = true;
+            nextTag = `v${nextVersion}`;
+            bumpReason = `manual:${bump}`;
+          } else if (eventName === 'push' && refName === 'main') {
+            // Skip automated release commits or explicit skip markers
+            if (
+              headSubject.startsWith('chore(release):') ||
+              /\[(skip release|no release)\]/i.test(headSubject)
+            ) {
+              shouldRelease = false;
+              bumpReason = 'skip-release-commit';
+            } else {
+              const range = latestTag ? `${latestTag}..HEAD` : 'HEAD';
+              const rawLog = git('log', range, '--pretty=format:%s%n%b%n===COMMIT_END===');
+              const commits = rawLog
+                .split('===COMMIT_END===')
+                .map((c) => c.trim())
+                .filter(Boolean);
+
+              let autoBump = '';
+              for (const msg of commits) {
+                const firstLine = msg.split('\n')[0] || '';
+                if (/BREAKING CHANGE:/i.test(msg) || /^[a-z]+(\([^)]+\))?!:/i.test(firstLine)) {
+                  autoBump = 'major';
+                  break;
+                }
+                if (/^feat(\([^)]+\))?:/i.test(firstLine)) {
+                  if (autoBump !== 'major') autoBump = 'minor';
+                } else if (/^(fix|perf|refactor)(\([^)]+\))?:/i.test(firstLine)) {
+                  if (!autoBump) autoBump = 'patch';
+                }
+              }
+
+              if (autoBump) {
+                const base = latestTag ? latestTag.replace(/^v/, '') : currentVersion;
+                nextVersion = bumpSemver(base, autoBump);
+                nextTag = `v${nextVersion}`;
+                shouldRelease = true;
+                needsTagPush = true;
+                bumpReason = `conventional:${autoBump}`;
+              } else {
+                shouldRelease = false;
+                bumpReason = 'no-releasable-commits';
+              }
+            }
+          }
+
+          // Fail fast if a new tag would collide with an existing tag
+          if (needsTagPush && git('rev-parse', '-q', '--verify', `refs/tags/${nextTag}`)) {
+            console.error(`Tag ${nextTag} already exists. Choose a higher version.`);
+            process.exit(1);
+          }
+
+          // Build categorized Markdown changelog
+          const logRange = previousTag ? `${previousTag}..HEAD` : 'HEAD';
+          const entries = git('log', logRange, '--no-merges', '--pretty=format:%h|%s')
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .filter((line) => !line.includes('chore(release):'));
+
+          const groups = {
+            breaking: [],
+            feat: [],
+            fix: [],
+            perf: [],
+            other: [],
+          };
+
+          for (const entry of entries) {
+            const sep = entry.indexOf('|');
+            const hash = entry.slice(0, sep);
+            const subject = entry.slice(sep + 1);
+            const bullet = `- ${subject} (\`${hash}\`)`;
+            if (/^[a-z]+(\([^)]+\))?!:/i.test(subject)) {
+              groups.breaking.push(bullet);
+            } else if (/^feat(\([^)]+\))?:/i.test(subject)) {
+              groups.feat.push(bullet);
+            } else if (/^fix(\([^)]+\))?:/i.test(subject)) {
+              groups.fix.push(bullet);
+            } else if (/^(perf|refactor)(\([^)]+\))?:/i.test(subject)) {
+              groups.perf.push(bullet);
+            } else {
+              groups.other.push(bullet);
+            }
+          }
+
+          const sections = [
+            `## RetroDock XR ${nextTag}`,
+            '',
+            previousTag
+              ? `Mudanças desde \`${previousTag}\`:`
+              : 'Lançamento inicial automatizado:',
+            '',
+          ];
+
+          const addSection = (title, items) => {
+            if (items.length === 0) return;
+            sections.push(`### ${title}`, '', ...items, '');
+          };
+
+          addSection('Breaking Changes', groups.breaking);
+          addSection('Novidades (Features)', groups.feat);
+          addSection('Correções (Bug Fixes)', groups.fix);
+          addSection('Performance e Refatoração', groups.perf);
+          addSection('Outras Alterações', groups.other);
+
+          if (entries.length === 0) {
+            sections.push('- Compilação e empacotamento de release.', '');
+          }
+
+          sections.push(
+            '### Artefatos Incluídos',
+            '',
+            `- \`RetroDock-XR-web-${nextTag}.zip\` / \`.tar.gz\` — Build de produção compilado do app WebXR`,
+            `- \`Quest3_XboxBridge-${nextTag}-win64.exe\` (e \`Quest3_XboxBridge.exe\`) — Bridge Windows PC Link para controle virtual Xbox 360`,
+            `- \`SHA256SUMS.txt\` — Checksums SHA-256 para validação de integridade`,
+            '',
+          );
+
+          fs.writeFileSync('RELEASE_NOTES.md', sections.join('\n'), 'utf8');
+
+          setOutput('should_release', String(shouldRelease));
+          setOutput('needs_tag_push', String(needsTagPush));
+          setOutput('version', nextVersion);
+          setOutput('tag', nextTag);
+          setOutput('previous_tag', previousTag);
+          setOutput('is_prerelease', String(isPrerelease));
+          setOutput('is_draft', String(isDraft));
+          setOutput('bump_reason', bumpReason);
+
+          console.log(
+            JSON.stringify(
+              {
+                shouldRelease,
+                needsTagPush,
+                version: nextVersion,
+                tag: nextTag,
+                previousTag,
+                isPrerelease,
+                isDraft,
+                bumpReason,
+              },
+              null,
+              2,
+            ),
+          );
+          NODE
+
+      - name: Upload generated release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: RELEASE_NOTES.md
+          retention-days: 7
+
+  # ============================================================================
+  # 2. Compilação e Validação do App WebXR (TypeScript + Vite)
+  # ============================================================================
+  build-web:
+    name: Build & Verify WebXR App
+    needs: plan-version
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Stamp build version metadata
+        env:
+          BUILD_VERSION: ${{ needs.plan-version.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = process.env.BUILD_VERSION;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
+
+      - name: TypeScript typecheck (lint)
+        run: npm run lint
+
+      - name: Compile production bundle (Vite)
+        env:
+          VITE_APP_VERSION: ${{ needs.plan-version.outputs.version }}
+        run: npm run build
+
+      - name: Package WebXR distribution archives (.zip and .tar.gz)
+        env:
+          RELEASE_TAG: ${{ needs.plan-version.outputs.tag }}
+        run: |
+          mkdir -p release-artifacts
+          (cd dist && zip -r "../release-artifacts/RetroDock-XR-web-${RELEASE_TAG}.zip" .)
+          tar -czf "release-artifacts/RetroDock-XR-web-${RELEASE_TAG}.tar.gz" -C dist .
+          ls -lh release-artifacts
+
+      - name: Upload WebXR build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist-artifacts
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+
+  # ============================================================================
+  # 3. Compilação do Companion Windows (.EXE via PyInstaller)
+  # ============================================================================
+  build-windows-bridge:
+    name: Compile Windows PC Link Bridge (.EXE)
+    needs: plan-version
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PyInstaller, vgamepad, and websockets
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade pyinstaller vgamepad websockets
+
+      - name: Compile Quest3_XboxBridge.exe (Windowed, No Console)
+        env:
+          RELEASE_TAG: ${{ needs.plan-version.outputs.tag }}
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "Quest3_XboxBridge" --collect-all vgamepad pc-host/xbox_bridge.py
+          New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
+          Copy-Item "dist/Quest3_XboxBridge.exe" "release-artifacts/Quest3_XboxBridge.exe"
+          Copy-Item "dist/Quest3_XboxBridge.exe" "release-artifacts/Quest3_XboxBridge-$($env:RELEASE_TAG)-win64.exe"
+          Get-ChildItem release-artifacts
+
+      - name: Upload Windows executable artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-bridge-artifacts
+          path: release-artifacts/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  # ============================================================================
+  # 4. Tag Git + Checksums + Publicação da GitHub Release
+  # ============================================================================
+  publish-release:
+    name: Tag & Publish GitHub Release
+    needs:
+      - plan-version
+      - build-web
+      - build-windows-bridge
+    if: needs.plan-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download compiled artifacts and release notes
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded-artifacts
+
+      - name: Assemble release assets and generate SHA256SUMS.txt
+        run: |
+          mkdir -p release-files
+          cp downloaded-artifacts/web-dist-artifacts/* release-files/
+          cp downloaded-artifacts/windows-bridge-artifacts/* release-files/
+          cp downloaded-artifacts/release-notes/RELEASE_NOTES.md ./RELEASE_NOTES.md
+          (cd release-files && sha256sum * > SHA256SUMS.txt)
+          cat release-files/SHA256SUMS.txt
+
+      - name: Commit version bump and push SemVer tag
+        if: needs.plan-version.outputs.needs_tag_push == 'true'
+        env:
+          NEXT_VERSION: ${{ needs.plan-version.outputs.version }}
+          NEXT_TAG: ${{ needs.plan-version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = process.env.NEXT_VERSION;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
+
+          git add package.json
+          if [ -f package-lock.json ]; then
+            npm version --no-git-tag-version --allow-same-version "$NEXT_VERSION"
+            git add package-lock.json
+          fi
+
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${NEXT_TAG} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+          git tag -a "$NEXT_TAG" -m "Release ${NEXT_TAG}"
+          git push origin "$NEXT_TAG"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.plan-version.outputs.tag }}
+          name: RetroDock XR ${{ needs.plan-version.outputs.tag }}
+          body_path: RELEASE_NOTES.md
+          draft: ${{ needs.plan-version.outputs.is_draft == 'true' }}
+          prerelease: ${{ needs.plan-version.outputs.is_prerelease == 'true' }}
+          files: |
+            release-files/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

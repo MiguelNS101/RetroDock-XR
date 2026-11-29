@@ -1,0 +1,6 @@
+{
+  "name": "RetroDock XR",
+  "description": "Interactive Mixed Reality retro gaming console station with tactile diegetic controls, magnetic cartridge snapping, morphing CRT display, and procedural WebAudio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

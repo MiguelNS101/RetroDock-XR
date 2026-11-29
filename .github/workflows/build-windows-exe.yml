@@ -1,0 +1,40 @@
+name: Build Windows Xbox Controller Bridge (.EXE)
+
+on:
+  pull_request:
+    paths:
+      - 'pc-host/xbox_bridge.py'
+      - '.github/workflows/build-windows-exe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PyInstaller, vgamepad, and websockets
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade pyinstaller vgamepad websockets
+
+      - name: Compile Quest3_XboxBridge.exe (Windowed, No Console)
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "Quest3_XboxBridge" --collect-all vgamepad pc-host/xbox_bridge.py
+
+      - name: Upload Quest3_XboxBridge.exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Quest3_XboxBridge-windows
+          path: dist/Quest3_XboxBridge.exe
+          if-no-files-found: error
