@@ -2,54 +2,80 @@
 Headless CI installer for `vgamepad` on Windows runners.
 
 `vgamepad` only ships an sdist on PyPI whose `setup.py` launches the interactive
-ViGEmBus GUI installer on Windows, causing headless GitHub Actions runners to
-hang indefinitely at "Preparing metadata (pyproject.toml)".
+ViGEmBus GUI installer on Windows. Even `pip download --no-deps` executes
+`setup.py` during PEP 517 metadata preparation, hanging headless GitHub Actions
+runners indefinitely.
 
-This helper downloads the `vgamepad` sdist without executing `setup.py`, replaces
-`setup.py` with a clean setuptools definition that preserves all Python modules
-and bundled `ViGEmClient.dll` binaries (without running any kernel driver GUI
-installer), installs it cleanly into the active Python environment, and verifies
-that `ViGEmClient.dll` is present for PyInstaller (`--collect-all vgamepad`).
+This script bypasses `pip` entirely for downloading by querying PyPI's JSON API
+with `urllib.request`, verifies the sdist SHA-256 digest, replaces `setup.py`
+with a clean setuptools manifest (preserving all Python modules and bundled
+`ViGEmClient.dll` binaries while stripping the interactive ViGEmBus driver
+installer), and then installs the patched package locally.
 """
 
-import glob
+import hashlib
 import importlib.util
+import json
 import pathlib
-import re
 import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
 import zipfile
+
+PYPI_JSON_URL = "https://pypi.org/pypi/vgamepad/json"
+
+
+def fetch_sdist_metadata() -> tuple[str, str, str, str]:
+    req = urllib.request.Request(
+        PYPI_JSON_URL,
+        headers={"User-Agent": "RetroDock-XR-CI/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+
+    version = str(payload["info"]["version"])
+    for item in payload.get("urls", []):
+        if item.get("packagetype") == "sdist":
+            return (
+                version,
+                str(item["filename"]),
+                str(item["url"]),
+                str(item.get("digests", {}).get("sha256", "")),
+            )
+    raise RuntimeError("No sdist found for vgamepad on PyPI.")
+
+
+def download_and_verify(url: str, dest: pathlib.Path, expected_sha256: str) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "RetroDock-XR-CI/1.0"})
+    hasher = hashlib.sha256()
+    with urllib.request.urlopen(req, timeout=60) as resp, dest.open("wb") as out:
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+            out.write(chunk)
+
+    actual = hasher.hexdigest()
+    if expected_sha256 and actual.lower() != expected_sha256.lower():
+        raise RuntimeError(
+            f"SHA-256 mismatch for {dest.name}: expected {expected_sha256}, got {actual}"
+        )
 
 
 def main() -> None:
+    version, filename, url, expected_sha256 = fetch_sdist_metadata()
+    print(f"Downloading vgamepad {version} sdist directly from PyPI ({filename})...")
+
     with tempfile.TemporaryDirectory(prefix="vgamepad_ci_") as tmp:
         tmp_path = pathlib.Path(tmp)
-        dl_dir = tmp_path / "dl"
+        archive_path = tmp_path / filename
         src_dir = tmp_path / "src"
-        dl_dir.mkdir()
         src_dir.mkdir()
 
-        subprocess.check_call(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "download",
-                "--no-deps",
-                "--no-binary",
-                ":all:",
-                "vgamepad",
-                "-d",
-                str(dl_dir),
-            ]
-        )
-
-        archives = sorted(glob.glob(str(dl_dir / "vgamepad-*")))
-        if not archives:
-            raise RuntimeError("Failed to download vgamepad source archive.")
-        archive_path = pathlib.Path(archives[0])
+        download_and_verify(url, archive_path, expected_sha256)
 
         if archive_path.suffix == ".zip":
             with zipfile.ZipFile(archive_path, "r") as zf:
@@ -63,17 +89,6 @@ def main() -> None:
             raise RuntimeError("Extracted vgamepad archive has no root directory.")
         pkg_root = roots[0]
 
-        version = "0.2.0"
-        pkg_info = pkg_root / "PKG-INFO"
-        if pkg_info.exists():
-            match = re.search(
-                r"^Version:\s*(.+)$",
-                pkg_info.read_text(encoding="utf-8", errors="ignore"),
-                re.MULTILINE,
-            )
-            if match:
-                version = match.group(1).strip()
-
         vg_dir = pkg_root / "vgamepad"
         if not vg_dir.is_dir():
             raise RuntimeError(f"Expected 'vgamepad/' package directory inside {pkg_root}")
@@ -86,6 +101,12 @@ def main() -> None:
                 if not rel.startswith("win/vigem/install/"):
                     data_files.append(rel)
 
+        # Remove upstream pyproject.toml / MANIFEST.in so pip only evaluates our clean setup.py
+        for fname in ("pyproject.toml", "MANIFEST.in"):
+            candidate = pkg_root / fname
+            if candidate.exists():
+                candidate.unlink()
+
         clean_setup = (
             "from setuptools import setup, find_packages\n"
             "setup(\n"
@@ -97,10 +118,6 @@ def main() -> None:
             ")\n"
         )
         (pkg_root / "setup.py").write_text(clean_setup, encoding="utf-8")
-
-        manifest = pkg_root / "MANIFEST.in"
-        if manifest.exists():
-            manifest.unlink()
 
         subprocess.check_call(
             [
