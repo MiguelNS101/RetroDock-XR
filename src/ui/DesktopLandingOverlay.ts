@@ -4,6 +4,13 @@ import {
   PcHostStreamer,
   type PcHostStreamerSnapshot,
 } from '../pclink/PcHostStreamer.ts';
+import { QuestRetroVaultDB } from '../storage/QuestRetroVaultDB.ts';
+import {
+  extractRomFromFile,
+  fetchBoxArtCoverBlob,
+  SUPPORTED_ROM_EXTENSIONS,
+} from '../storage/RomImportService.ts';
+import type { StoredRomRecord } from '../types.ts';
 
 /**
  * Direct Windows `.EXE` download URL for the minimal Xbox 360 Controller Bridge
@@ -45,10 +52,23 @@ export class DesktopLandingOverlay {
   private readonly bridgeDotEl: HTMLSpanElement;
   private readonly bridgeTextEl: HTMLSpanElement;
   private readonly kitDownloadBtn: HTMLButtonElement;
+  private readonly lanBarEl: HTMLDivElement;
+  private readonly lanUrlEl: HTMLElement;
+  private readonly copyLanUrlBtn: HTMLButtonElement;
+  private readonly lanVaultPathEl: HTMLElement;
+  private readonly lanRomCountEl: HTMLSpanElement;
+  private readonly openDataDirBtn: HTMLButtonElement;
+  private readonly importHostRomBtn: HTMLButtonElement;
+  private readonly openBrowserBtn: HTMLButtonElement;
+  private readonly hostRomInputEl: HTMLInputElement;
+  private readonly hostVaultDB = new QuestRetroVaultDB();
 
   private isInXrSession = false;
   private isHiddenForDesktopPreview = false;
   private copyResetTimer: number | null = null;
+  private lanCopyResetTimer: number | null = null;
+  private lanQuestUrl = '';
+  private hostRomCount = 0;
   private xrListenersAttached = false;
 
   constructor() {
@@ -80,6 +100,116 @@ export class DesktopLandingOverlay {
       'Mixed Reality Retro Console · 60fps WebRTC PC Link';
 
     header.append(brand, headerMeta);
+
+    // Compact LAN XR Server + Host PC Vault bar (auto-revealed only when served by RetroDock_XR_Portable.exe)
+    this.lanBarEl = document.createElement('div');
+    this.lanBarEl.className = 'rd-lan-bar';
+    this.lanBarEl.hidden = true;
+
+    const lanTopRow = document.createElement('div');
+    lanTopRow.className = 'rd-lan-row';
+
+    const lanInfoGroup = document.createElement('div');
+    lanInfoGroup.className = 'rd-lan-info';
+
+    const lanLabel = document.createElement('span');
+    lanLabel.className = 'rd-lan-label';
+    lanLabel.textContent = 'Servidor LAN XR Ativo · Abra no Meta Quest 3:';
+
+    this.lanUrlEl = document.createElement('code');
+    this.lanUrlEl.className = 'rd-lan-url';
+    this.lanUrlEl.textContent = '';
+
+    lanInfoGroup.append(lanLabel, this.lanUrlEl);
+
+    const lanTopBtns = document.createElement('div');
+    lanTopBtns.className = 'rd-lan-actions';
+
+    this.copyLanUrlBtn = document.createElement('button');
+    this.copyLanUrlBtn.type = 'button';
+    this.copyLanUrlBtn.className = 'rd-btn-ghost';
+    this.copyLanUrlBtn.textContent = 'Copiar URL Quest 3';
+    this.copyLanUrlBtn.addEventListener('click', () => {
+      void this.handleCopyLanUrl();
+    });
+
+    this.openBrowserBtn = document.createElement('button');
+    this.openBrowserBtn.type = 'button';
+    this.openBrowserBtn.className = 'rd-btn-ghost';
+    this.openBrowserBtn.textContent = 'Abrir no Navegador';
+    this.openBrowserBtn.hidden = true;
+    this.openBrowserBtn.addEventListener('click', () => {
+      void fetch('/api/open-external', {
+        method: 'POST',
+        headers: { 'X-RetroDock-Client': '1' },
+      }).catch(() => {});
+    });
+
+    lanTopBtns.append(this.copyLanUrlBtn, this.openBrowserBtn);
+    lanTopRow.append(lanInfoGroup, lanTopBtns);
+
+    const lanVaultRow = document.createElement('div');
+    lanVaultRow.className = 'rd-lan-row rd-lan-vault-row';
+
+    const vaultInfoGroup = document.createElement('div');
+    vaultInfoGroup.className = 'rd-lan-info';
+
+    const vaultLabel = document.createElement('span');
+    vaultLabel.className = 'rd-lan-vault-label';
+    vaultLabel.textContent = 'Biblioteca & Saves no PC:';
+
+    this.lanVaultPathEl = document.createElement('code');
+    this.lanVaultPathEl.className = 'rd-lan-path';
+    this.lanVaultPathEl.textContent = 'RetroDock_Data';
+
+    this.lanRomCountEl = document.createElement('span');
+    this.lanRomCountEl.className = 'rd-lan-count';
+    this.lanRomCountEl.textContent = '0 ROMs';
+
+    vaultInfoGroup.append(vaultLabel, this.lanVaultPathEl, this.lanRomCountEl);
+
+    const vaultActions = document.createElement('div');
+    vaultActions.className = 'rd-lan-actions';
+
+    this.hostRomInputEl = document.createElement('input');
+    this.hostRomInputEl.type = 'file';
+    this.hostRomInputEl.multiple = true;
+    this.hostRomInputEl.accept = [...SUPPORTED_ROM_EXTENSIONS, '.zip'].join(',');
+    this.hostRomInputEl.hidden = true;
+    this.hostRomInputEl.addEventListener('change', () => {
+      if (this.hostRomInputEl.files && this.hostRomInputEl.files.length > 0) {
+        void this.handleImportRomsToHostPc(this.hostRomInputEl.files);
+      }
+      this.hostRomInputEl.value = '';
+    });
+
+    this.importHostRomBtn = document.createElement('button');
+    this.importHostRomBtn.type = 'button';
+    this.importHostRomBtn.className = 'rd-btn-ghost';
+    this.importHostRomBtn.textContent = '+ Importar ROMs no PC';
+    this.importHostRomBtn.addEventListener('click', () => {
+      this.hostRomInputEl.click();
+    });
+
+    this.openDataDirBtn = document.createElement('button');
+    this.openDataDirBtn.type = 'button';
+    this.openDataDirBtn.className = 'rd-btn-ghost';
+    this.openDataDirBtn.textContent = 'Abrir Pasta ROMs/Saves';
+    this.openDataDirBtn.addEventListener('click', () => {
+      void fetch('/api/open-data-dir', {
+        method: 'POST',
+        headers: { 'X-RetroDock-Client': '1' },
+      }).catch(() => {});
+    });
+
+    vaultActions.append(
+      this.hostRomInputEl,
+      this.importHostRomBtn,
+      this.openDataDirBtn,
+    );
+    lanVaultRow.append(vaultInfoGroup, vaultActions);
+
+    this.lanBarEl.append(lanTopRow, lanVaultRow);
 
     // Two-column balanced card grid
     const grid = document.createElement('main');
@@ -146,7 +276,11 @@ export class DesktopLandingOverlay {
     // RIGHT CARD — WINDOWS PC HOST (STREAMER)
     // -------------------------------------------------------------------------
     const hostCard = document.createElement('section');
-    hostCard.className = 'rd-card rd-card-host';
+    const urlParams = new URLSearchParams(window.location.search);
+    const isPcHostFocus = urlParams.get('mode')?.toLowerCase() === 'pchost';
+    hostCard.className = isPcHostFocus
+      ? 'rd-card rd-card-host is-focused-host'
+      : 'rd-card rd-card-host';
 
     const hostKicker = document.createElement('div');
     hostKicker.className = 'rd-kicker rd-kicker-orange';
@@ -295,7 +429,7 @@ export class DesktopLandingOverlay {
     );
 
     grid.append(clientCard, hostCard);
-    shell.append(header, grid);
+    shell.append(header, this.lanBarEl, grid);
     this.rootEl.appendChild(shell);
 
     // Subtle desktop-only button to return from 3D simulator preview back to the 2D PC Host landing page.
@@ -322,6 +456,7 @@ export class DesktopLandingOverlay {
     this.streamer.setBridgePollingEnabled(true);
     this.renderStreamerSnapshot(this.streamer.getSnapshot());
     this.syncOverlayVisibility();
+    void this.probePortableLanServer();
   }
 
   /**
@@ -450,6 +585,127 @@ export class DesktopLandingOverlay {
     }, 1500);
   }
 
+  private async probePortableLanServer(): Promise<void> {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 1500);
+    try {
+      const response = await fetch('/api/lan-info', {
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        portableServer?: boolean;
+        vaultEnabled?: boolean;
+        webviewMode?: boolean;
+        questHttpsUrl?: string;
+        dataDir?: string;
+        romCount?: number;
+      };
+      if (data.portableServer && typeof data.questHttpsUrl === 'string' && data.questHttpsUrl) {
+        this.lanQuestUrl = data.questHttpsUrl;
+        this.lanUrlEl.textContent = data.questHttpsUrl;
+        if (typeof data.dataDir === 'string' && data.dataDir) {
+          this.lanVaultPathEl.textContent = data.dataDir;
+        }
+        if (typeof data.romCount === 'number') {
+          this.hostRomCount = data.romCount;
+          this.updateHostRomCountLabel();
+        }
+        const isLocalhost =
+          window.location.hostname === '127.0.0.1' ||
+          window.location.hostname === 'localhost';
+        this.openDataDirBtn.hidden = !isLocalhost;
+        this.openBrowserBtn.hidden = !(isLocalhost && data.webviewMode);
+        this.lanBarEl.hidden = false;
+      }
+    } catch {
+      // Running outside the portable Rust server (e.g. static host / dev server) — stay silent
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }
+
+  private updateHostRomCountLabel(): void {
+    this.lanRomCountEl.textContent =
+      this.hostRomCount === 1 ? '1 ROM no PC' : `${this.hostRomCount} ROMs no PC`;
+  }
+
+  private async handleImportRomsToHostPc(files: FileList): Promise<void> {
+    if (this.importHostRomBtn.disabled) return;
+    const list = Array.from(files);
+    if (list.length === 0) return;
+
+    this.importHostRomBtn.disabled = true;
+    this.importHostRomBtn.textContent = 'Importando...';
+    let imported = 0;
+
+    try {
+      await this.hostVaultDB.init();
+      for (const file of list) {
+        try {
+          const extracted = await extractRomFromFile(file);
+          const id = `rom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const record: StoredRomRecord = {
+            id,
+            title: extracted.displayTitle,
+            consoleType: extracted.detected.consoleType,
+            core: extracted.detected.core,
+            extension: extracted.detected.extension,
+            romBlob: extracted.romBlob,
+            shellColor: extracted.detected.shellColor,
+            createdAt: Date.now() + imported,
+          };
+          await this.hostVaultDB.saveRom(record);
+          imported++;
+
+          // Fetch & cache box-art cover on the Host PC asynchronously
+          void fetchBoxArtCoverBlob(
+            extracted.cleanTitle,
+            extracted.detected.consoleType,
+            extracted.detected.extension,
+          ).then((cover) => {
+            if (cover) {
+              void this.hostVaultDB.updateRomCover(record.id, cover);
+            }
+          });
+        } catch (err) {
+          console.error('[RetroDock] Failed to import ROM into Host PC:', file.name, err);
+        }
+      }
+
+      if (imported > 0) {
+        this.hostRomCount += imported;
+        this.updateHostRomCountLabel();
+        this.importHostRomBtn.textContent = `+${imported} ROM(s) Salva(s)!`;
+      } else {
+        this.importHostRomBtn.textContent = 'Nenhuma ROM válida';
+      }
+    } finally {
+      window.setTimeout(() => {
+        this.importHostRomBtn.textContent = '+ Importar ROMs no PC';
+        this.importHostRomBtn.disabled = false;
+      }, 2000);
+    }
+  }
+
+  private async handleCopyLanUrl(): Promise<void> {
+    if (!this.lanQuestUrl) return;
+    try {
+      await navigator.clipboard.writeText(this.lanQuestUrl);
+      this.copyLanUrlBtn.textContent = 'URL Copiada!';
+    } catch {
+      this.copyLanUrlBtn.textContent = this.lanQuestUrl;
+    }
+    if (this.lanCopyResetTimer !== null) {
+      window.clearTimeout(this.lanCopyResetTimer);
+    }
+    this.lanCopyResetTimer = window.setTimeout(() => {
+      this.lanCopyResetTimer = null;
+      this.copyLanUrlBtn.textContent = 'Copiar URL Quest 3';
+    }, 1800);
+  }
+
   private async handleDownloadKitZip(): Promise<void> {
     if (this.kitDownloadBtn.disabled) return;
     const originalText = this.kitDownloadBtn.textContent ?? 'DOWNLOAD PC HOST KIT (.ZIP)';
@@ -538,6 +794,10 @@ export class DesktopLandingOverlay {
     if (this.copyResetTimer !== null) {
       window.clearTimeout(this.copyResetTimer);
       this.copyResetTimer = null;
+    }
+    if (this.lanCopyResetTimer !== null) {
+      window.clearTimeout(this.lanCopyResetTimer);
+      this.lanCopyResetTimer = null;
     }
     this.streamer.dispose();
     this.rootEl.remove();

@@ -90,6 +90,89 @@ a:focus-visible {
   letter-spacing: 0.01em;
 }
 
+.rd-lan-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: rgba(124, 58, 237, 0.11);
+  border: 1px solid rgba(167, 139, 250, 0.3);
+}
+
+.rd-lan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rd-lan-vault-row {
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.rd-lan-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.rd-lan-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rd-lan-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #e9d5ff;
+}
+
+.rd-lan-vault-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.rd-lan-url {
+  font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #fb923c;
+  background: rgba(13, 13, 18, 0.72);
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(251, 146, 60, 0.28);
+  user-select: all;
+}
+
+.rd-lan-path {
+  font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  font-size: 0.78rem;
+  color: #94a3b8;
+  background: rgba(13, 13, 18, 0.65);
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-lan-count {
+  font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #4ade80;
+}
+
 .rd-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -105,6 +188,11 @@ a:focus-visible {
   border-radius: 16px;
   background: #14141d;
   border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.rd-card-host.is-focused-host {
+  border-color: rgba(251, 146, 60, 0.48);
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.18), 0 18px 40px rgba(0, 0, 0, 0.35);
 }
 
 .rd-kicker {

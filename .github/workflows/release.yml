@@ -297,8 +297,9 @@ jobs:
           sections.push(
             '### Artefatos Incluídos',
             '',
+            `- \`RetroDock_XR_Portable-${nextTag}-win64.exe\` (e \`RetroDock_XR_Portable.exe\`) — **App Desktop Portátil em Rust (WebView2)**: abre em janela própria no Windows, hospeda servidor HTTPS na rede local para o Meta Quest 3, centraliza ROMs/Memory Cards/Saves em \`RetroDock_Data/\` no PC e ativa o controle virtual Xbox 360`,
             `- \`RetroDock-XR-web-${nextTag}.zip\` / \`.tar.gz\` — Build de produção compilado do app WebXR`,
-            `- \`Quest3_XboxBridge-${nextTag}-win64.exe\` (e \`Quest3_XboxBridge.exe\`) — Bridge Windows PC Link para controle virtual Xbox 360`,
+            `- \`Quest3_XboxBridge-${nextTag}-win64.exe\` (e \`Quest3_XboxBridge.exe\`) — Bridge standalone Windows PC Link para controle virtual Xbox 360`,
             `- \`SHA256SUMS.txt\` — Checksums SHA-256 para validação de integridade`,
             '',
           );
@@ -401,6 +402,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload raw dist/ for Rust portable embedding
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist-raw
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
   # ============================================================================
   # 3. Compilação do Companion Windows (.EXE via PyInstaller)
   # ============================================================================
@@ -445,7 +454,74 @@ jobs:
           retention-days: 14
 
   # ============================================================================
-  # 4. Tag Git + Checksums + Publicação da GitHub Release
+  # 4. Executável Portátil Windows em Rust (Servidor LAN HTTPS + PC Host + Xbox)
+  # ============================================================================
+  build-rust-portable:
+    name: Build Portable Windows LAN Server (.EXE - Rust)
+    needs:
+      - plan-version
+      - build-web
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-server
+
+      - name: Clean placeholder web-dist directory
+        shell: pwsh
+        run: |
+          if (Test-Path "desktop-server/web-dist") {
+            Remove-Item -Recurse -Force "desktop-server/web-dist/*"
+          } else {
+            New-Item -ItemType Directory -Force -Path "desktop-server/web-dist" | Out-Null
+          }
+
+      - name: Download compiled WebXR dist/ into desktop-server/web-dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist-raw
+          path: desktop-server/web-dist
+
+      - name: Stamp version in desktop-server/Cargo.toml
+        env:
+          BUILD_VERSION: ${{ needs.plan-version.outputs.version }}
+        shell: pwsh
+        run: |
+          $cargoPath = "desktop-server/Cargo.toml"
+          $content = Get-Content -Raw $cargoPath
+          $updated = $content -replace '(?m)^version\s*=\s*"[^"]+"', "version = `"$($env:BUILD_VERSION)`""
+          Set-Content -Path $cargoPath -Value $updated -NoNewline
+
+      - name: Compile RetroDock_XR_Portable.exe (Release)
+        env:
+          RELEASE_TAG: ${{ needs.plan-version.outputs.tag }}
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path desktop-server/Cargo.toml
+          New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
+          Copy-Item "desktop-server/target/release/retrodock-xr-portable.exe" "release-artifacts/RetroDock_XR_Portable.exe"
+          Copy-Item "desktop-server/target/release/retrodock-xr-portable.exe" "release-artifacts/RetroDock_XR_Portable-$($env:RELEASE_TAG)-win64.exe"
+          Get-ChildItem release-artifacts
+
+      - name: Upload Rust portable executable artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-portable-artifacts
+          path: release-artifacts/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  # ============================================================================
+  # 5. Tag Git + Checksums + Publicação da GitHub Release
   # ============================================================================
   publish-release:
     name: Tag & Publish GitHub Release
@@ -453,6 +529,7 @@ jobs:
       - plan-version
       - build-web
       - build-windows-bridge
+      - build-rust-portable
     if: needs.plan-version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -475,6 +552,7 @@ jobs:
           mkdir -p release-files
           cp downloaded-artifacts/web-dist-artifacts/* release-files/
           cp downloaded-artifacts/windows-bridge-artifacts/* release-files/
+          cp downloaded-artifacts/rust-portable-artifacts/* release-files/
           cp downloaded-artifacts/release-notes/RELEASE_NOTES.md ./RELEASE_NOTES.md
           (cd release-files && sha256sum * > SHA256SUMS.txt)
           cat release-files/SHA256SUMS.txt
@@ -493,9 +571,16 @@ jobs:
             const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
             pkg.version = process.env.NEXT_VERSION;
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            if (fs.existsSync("desktop-server/Cargo.toml")) {
+              const cargo = fs.readFileSync("desktop-server/Cargo.toml", "utf8");
+              fs.writeFileSync(
+                "desktop-server/Cargo.toml",
+                cargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${process.env.NEXT_VERSION}"`),
+              );
+            }
           '
 
-          git add package.json
+          git add package.json desktop-server/Cargo.toml
           if [ -f package-lock.json ]; then
             npm version --no-git-tag-version --allow-same-version "$NEXT_VERSION"
             git add package-lock.json
