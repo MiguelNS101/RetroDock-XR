@@ -1,6 +1,6 @@
 [package]
 name = "retrodock-xr-portable"
-version = "1.0.0"
+version = "1.2.0"
 edition = "2021"
 description = "Self-contained portable LAN HTTPS WebXR server, PC Host auto-launcher, and native ViGEmBus Xbox 360 controller bridge for RetroDock XR"
 
