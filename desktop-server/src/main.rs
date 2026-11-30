@@ -316,7 +316,7 @@ fn launch_native_webview_window(
         .map_err(|e| format!("Falha ao criar janela nativa: {e}"))?;
 
     let mut web_context = WebContext::new(Some(webview_data_dir));
-    let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
+    let _webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_background_color((13, 13, 18, 255))
         .with_autoplay(true)
         .with_url(url)
@@ -395,9 +395,9 @@ fn main() {
 
             let https_router = Router::new()
                 .route("/api/lan-info", get(api_lan_info))
-                .nest("/api/vault", vault_router(Arc::clone(&server_vault)))
                 .fallback(serve_embedded_asset)
-                .with_state(state.clone());
+                .with_state(state.clone())
+                .nest("/api/vault", vault_router(Arc::clone(&server_vault)));
 
             let https_addr = SocketAddr::from(([0, 0, 0, 0], https_port));
             tokio::spawn(async move {
@@ -413,9 +413,9 @@ fn main() {
                 .route("/api/lan-info", get(api_lan_info))
                 .route("/api/open-data-dir", post(api_open_data_dir))
                 .route("/api/open-external", post(api_open_external_browser))
-                .nest("/api/vault", vault_router(Arc::clone(&server_vault)))
                 .fallback(http_fallback_handler)
-                .with_state(state);
+                .with_state(state)
+                .nest("/api/vault", vault_router(Arc::clone(&server_vault)));
 
             let http_addr = SocketAddr::from(([0, 0, 0, 0], http_port));
             match tokio::net::TcpListener::bind(http_addr).await {

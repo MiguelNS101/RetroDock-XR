@@ -507,6 +507,7 @@ jobs:
         shell: pwsh
         run: |
           cargo build --release --manifest-path desktop-server/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
           Copy-Item "desktop-server/target/release/retrodock-xr-portable.exe" "release-artifacts/RetroDock_XR_Portable.exe"
           Copy-Item "desktop-server/target/release/retrodock-xr-portable.exe" "release-artifacts/RetroDock_XR_Portable-$($env:RELEASE_TAG)-win64.exe"
